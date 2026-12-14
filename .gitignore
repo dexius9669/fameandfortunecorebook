@@ -1,0 +1,11 @@
+# Промежуточные результаты сборки
+.body.typ
+.screen.typ
+.print.typ
+.cover.typ
+.rulebook.typ
+build/
+
+# Служебное
+__pycache__/
+*.pyc
