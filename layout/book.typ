@@ -45,7 +45,7 @@
     "Noto Sans Runic",
     "Noto Sans Arabic",
   ),
-  size: 10.5pt,
+  size: 11pt,
   lang: "ru",
   hyphenate: true,
   fill: black,
@@ -136,27 +136,16 @@
   align(center, block(width: 85%, above: 30mm)[#body])
 }
 
-// Автоматическое оглавление
+// Автоматическое оглавление (одна колонка)
 #let fnf-toc() = {
   set heading(outlined: false)
   align(center, text(size: 24pt, weight: "bold")[Содержание])
   v(1em)
-  set text(size: 9.5pt)
+  set text(size: 10pt)
   set par(justify: false, leading: 0.55em, spacing: 0.35em)
   show outline.entry: set block(above: 0.35em, below: 0.35em)
-  columns(2, gutter: 6mm)[
-    #outline(title: none, depth: 3)
-  ]
+  outline(title: none, depth: 3)
 }
-
-// Таблица или иллюстрация на всю ширину полосы между колонками
-#let fnf-wide(body) = block(
-  width: 100%,
-  above: 0.8em,
-  below: 0.8em,
-  breakable: true,
-  body,
-)
 
 // Полностраничная иллюстрация (на отдельной странице, без колонтитулов)
 #let fnf-break-page(path, width: 100%, caption: none) = {

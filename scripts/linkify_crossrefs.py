@@ -44,6 +44,7 @@ TARGETS = {
     "«Область знаний»": "oblast-znaniy",
     "описание профессии": "gornyak",
     "таблицу": "vladenie-oruzhiem",
+    "«Наследство при создании Персонажа» в Приложении III": "nasledstvo-pri-sozdanii-personazha",
 }
 
 
