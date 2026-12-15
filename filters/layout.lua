@@ -1,10 +1,12 @@
 -- Final Pandoc -> Typst stage: wrap content into the book's page regions.
 --
--- Single-column A4 layout produces:
---   #frontmatter[ title block ]
---   #license[ license paragraph ]
---   TOC (#fnf-toc)
---   continuous body flow (no forced pages before parts; tables may split)
+-- The generated book block contains:
+--   #fnf-titlepage(...)   title page (no folio)
+--   #fnf-imprint[...]     license / publication information (no folio)
+--   #fnf-toc()            automatic table of contents (no folio)
+--   #pagebreak()
+--   body flowing in a single A4 column, folio numbering starting at 1,
+--   with every level-2 section opening a new page.
 
 local function unwrap_table_figures(s)
   -- Pandoc wraps every table in #figure(align(center)[#table(...)], kind: table).
@@ -48,8 +50,44 @@ local function is_break_block(b)
   return b.t == "RawBlock" and b.format == "typst" and b.text:match("^#fnf%-break") ~= nil
 end
 
-local function starts_with(s, prefix)
-  return s:sub(1, #prefix) == prefix
+local function first_inline_strong(b)
+  if b.t ~= "Para" or #b.content == 0 then
+    return nil
+  end
+  local first = b.content[1]
+  if first.t == "Strong" then
+    return pandoc.utils.stringify(first)
+  end
+  return nil
+end
+
+-- Compact stat line paragraphs in bestiary and magic entries.
+local function is_stat_para(b)
+  local s = first_inline_strong(b)
+  return s == "Ранения" or s == "Напряжение"
+end
+
+-- The three-item bullet block with "Способ обучения" in education entries.
+local function is_meta_list(b)
+  if (b.t ~= "BulletList" and b.t ~= "OrderedList") or #b.content == 0 then
+    return false
+  end
+  local s = pandoc.utils.stringify(b)
+  return s:match("^Способ обучения:") ~= nil
+end
+
+-- Short lead-in paragraphs immediately before a table stay with that table.
+local function is_table_leadin(blocks, i)
+  local b = blocks[i]
+  if b.t ~= "Para" then
+    return false
+  end
+  local nxt = blocks[i + 1]
+  if not nxt or nxt.t ~= "Table" then
+    return false
+  end
+  local s = pandoc.utils.stringify(b)
+  return #s <= 90 or s:sub(-1) == ":"
 end
 
 function Pandoc(doc)
@@ -76,10 +114,10 @@ function Pandoc(doc)
     front[#front + 1] = blocks[i]
   end
 
-  -- Split the license paragraph from the centred title block.
+  -- Split the license paragraph from the title-page material.
   local license_at = nil
   for i, b in ipairs(front) do
-    if b.t == "Para" and starts_with(pandoc.utils.stringify(b), "Авторский текст книги") then
+    if b.t == "Para" and pandoc.utils.stringify(b):match("^Авторский текст книги") then
       license_at = i
       break
     end
@@ -94,41 +132,43 @@ function Pandoc(doc)
     end
   end
 
+  -- Pull the title page pieces apart so it can be composed deliberately
+  -- without touching the author's text.
+  local title_h1, title_h2, tagline_blocks, credits_blocks = {}, {}, {}, {}
+  for _, b in ipairs(title_blocks) do
+    if b.t == "Header" and b.level == 1 then
+      title_h1[#title_h1 + 1] = b
+    elseif b.t == "Header" and b.level == 2 then
+      title_h2[#title_h2 + 1] = b
+    elseif b.t == "Para" and pandoc.utils.stringify(b):match("^Автор:") then
+      credits_blocks[#credits_blocks + 1] = b
+    else
+      tagline_blocks[#tagline_blocks + 1] = b
+    end
+  end
+
   local parts = {}
   local function add(s)
     parts[#parts + 1] = s
   end
 
-  if #title_blocks > 0 then
-    add("#frontmatter[\n" .. render(title_blocks) .. "\n]\n")
+  if #title_h1 > 0 or #title_h2 > 0 then
+    add("#fnf-titlepage(\n")
+    add("[\n" .. render(title_h1) .. "\n],\n")
+    add("[\n" .. render(title_h2) .. "\n],\n")
+    add("[\n" .. render(tagline_blocks) .. "\n],\n")
+    add("[\n" .. render(credits_blocks) .. "\n],\n")
+    add(")\n")
+    add("#pagebreak(weak: true)\n")
   end
   if #license_blocks > 0 then
-    add("#license[\n" .. render(license_blocks) .. "\n]\n")
-  end
-  if #title_blocks > 0 or #license_blocks > 0 then
+    add("#fnf-imprint[\n" .. render(license_blocks) .. "\n]\n")
     add("#pagebreak(weak: true)\n")
   end
   add("#fnf-toc()\n")
-  add("#pagebreak(weak: true)\n")
-
-  -- Keep each heading with everything up to its first table (if any table
-  -- follows before the next heading), so a heading never stays on the previous
-  -- page while its table moves to the next one.
-  local group_open, group_close = {}, {}
-  for i = body_start, #blocks do
-    local b = blocks[i]
-    if b.t == "Header" and b.level >= 3 then
-      local j = i + 1
-      while j <= #blocks and blocks[j].t ~= "Header" do
-        if blocks[j].t == "Table" then
-          group_open[i] = true
-          group_close[j] = true
-          break
-        end
-        j = j + 1
-      end
-    end
-  end
+  add("#pagebreak(weak: true)\n\n")
+  add("#set page(numbering: \"1\", header: fnf-header, footer: fnf-footer)\n")
+  add("#counter(page).update(1)\n\n")
 
   local chunk = pandoc.List()
   local function flush()
@@ -148,12 +188,22 @@ function Pandoc(doc)
       flush()
       add(b.text .. "\n\n")
     else
-      if group_open[i] then
-        chunk:insert(pandoc.RawBlock("typst", "#fnf-keep["))
+      local open_wrapper = nil
+      if i <= #blocks then
+        if is_stat_para(b) then
+          open_wrapper = "#fnf-stat["
+        elseif is_meta_list(b) then
+          open_wrapper = "#fnf-meta["
+        elseif is_table_leadin(blocks, i) then
+          open_wrapper = "#fnf-keepnext["
+        end
       end
-      chunk:insert(b)
-      if group_close[i] then
+      if open_wrapper then
+        chunk:insert(pandoc.RawBlock("typst", open_wrapper))
+        chunk:insert(b)
         chunk:insert(pandoc.RawBlock("typst", "]"))
+      else
+        chunk:insert(b)
       end
     end
   end

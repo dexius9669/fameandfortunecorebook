@@ -2,22 +2,25 @@
 """Automatic checks for the built Fame & Fortune PDFs.
 
 Covers the editorial readiness criteria that can be verified mechanically:
-- source structure and semantic markup;
-- every heading present in both PDFs;
-- internal link targets exist and page references are emitted;
-- generated TOC and PDF bookmarks;
-- all tables and illustrations present;
+- source structure and semantic markup (counts derived from the Markdown);
+- every heading present in both PDFs and in PDF bookmarks;
+- internal link targets and displayed page references;
+- generated TOC and front-matter composition;
+- all tables rendered and all illustration hooks preserved;
+- front matter / body page numbering consistency;
 - all fonts embedded, special glyphs present;
-- no main text outside the horizontal type area;
+- no blank pages and no text outside the type area;
 - image resolution warnings.
 
 Run after `make all`:  python3 scripts/check_build.py
 """
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import fitz
@@ -30,6 +33,7 @@ COVER = ROOT / "build" / "fnf-cover.pdf"
 BODY_TYP = ROOT / ".body.typ"
 SCREEN_TYP = ROOT / ".screen.typ"
 PRINT_TYP = ROOT / ".print.typ"
+BOOK_TYP = ROOT / "layout" / "book.typ"
 
 MM = 72 / 25.4
 TOL_MM = 1.0
@@ -61,19 +65,40 @@ def check(cond: bool, msg: str) -> None:
 
 def normalize(text: str) -> str:
     text = text.replace("\u00ad", "")
+    text = text.replace("\u00a0", " ")
     text = re.sub(r"\s+", " ", text)
     return text.strip()
 
 
-def parse_headings(src: str) -> list[tuple[int, str, str]]:
-    result = []
-    for m in re.finditer(r"^(#{1,6})\s+(.*?)\s*\{#([A-Za-z0-9_-]+)\}\s*$", src, re.M):
-        result.append((len(m.group(1)), m.group(2), m.group(3)))
-    return result
+def parse_headings(src: str) -> tuple[list[tuple[int, str, str]], list[tuple[int, str]]]:
+    parsed: list[tuple[int, str, str]] = []
+    unprefixed: list[tuple[int, str]] = []
+    for m in re.finditer(r"^(#{1,6})\s+(.*?)\s*$", src, re.M):
+        level = len(m.group(1))
+        text = m.group(2)
+        am = re.search(r"\s*\{#([A-Za-z0-9_-]+)\}\s*$", text)
+        if am:
+            parsed.append((level, text[: am.start()].strip(), am.group(1)))
+        else:
+            unprefixed.append((level, text))
+    return parsed, unprefixed
+
+
+def parse_layout_geometry(book_typ: str) -> dict[str, float]:
+    geometry = {"inside": 24.0, "outside": 20.0, "top": 20.0, "bottom": 24.0}
+    m = re.search(r"#set page\((.*?)\n\)", book_typ, re.S)
+    if not m:
+        return geometry
+    block = m.group(1)
+    for key in geometry:
+        km = re.search(rf"{key}:\s*([\d.]+)mm", block)
+        if km:
+            geometry[key] = float(km.group(1))
+    return geometry
 
 
 def main() -> int:
-    for p in (SOURCE, SCREEN, PRINT, COVER, BODY_TYP, SCREEN_TYP, PRINT_TYP):
+    for p in (SOURCE, SCREEN, PRINT, COVER, BODY_TYP, SCREEN_TYP, PRINT_TYP, BOOK_TYP):
         check(p.exists(), f"exists: {p.relative_to(ROOT)}")
     if errors:
         return 1
@@ -82,39 +107,86 @@ def main() -> int:
     body_typ = BODY_TYP.read_text(encoding="utf-8")
     screen_typ = SCREEN_TYP.read_text(encoding="utf-8")
     print_typ = PRINT_TYP.read_text(encoding="utf-8")
+    book_typ = BOOK_TYP.read_text(encoding="utf-8")
+    geometry = parse_layout_geometry(book_typ)
 
-    # 1. Source markup
-    headings = parse_headings(src)
-    check(len(headings) == 555, f"source has 555 headings with IDs (found {len(headings)})")
+    # 1. Source markup (all counts derived from the current Markdown source)
+    headings, unprefixed = parse_headings(src)
+    check(not unprefixed, f"all source headings have IDs ({len(unprefixed)} without ID)")
+    check(len(headings) > 0, f"source headings found ({len(headings)})")
     ids = [h[2] for h in headings]
-    check(len(ids) == len(set(ids)), "heading IDs are unique")
+    id_set = set(ids)
+    check(len(ids) == len(id_set), "heading IDs are unique")
     check(
         re.search(r"^##\s+Содержание\b", src, re.M) is None,
         "manual «Содержание» section removed from source",
     )
     refs = re.findall(r"\(см\. ([^)]*)\)", src)
-    check(len(refs) == 38, f"38 explicit (см. ...) references (found {len(refs)})")
-    check(all("](" in r for r in refs), "every (см. ...) reference contains a link")
-    check(len(re.findall(r"\]\(#[A-Za-z0-9_-]+\)", src)) == 39, "39 internal Markdown links in source")
+    check(all("](" in r for r in refs), f"every (см. ...) reference contains a link ({len(refs)} refs)")
+    source_links = re.findall(r"\]\(#([A-Za-z0-9_-]+)\)", src)
+    check(len(source_links) > 0, f"internal Markdown links found ({len(source_links)})")
+    check(all(target in id_set for target in source_links), "every source internal link target heading exists")
     check("@pcspeoplestoo" not in src.replace(r"\@pcspeoplestoo", ""), "author @handle escaped")
 
+    table_delimiters = re.findall(r"^\s*\|[\s:|-]+\|\s*$", src, re.M)
+    n_tables = len(table_delimiters)
+    check(n_tables > 0, f"source tables found ({n_tables})")
+
+    body_start = None
+    for i, h in enumerate(headings):
+        if h[2] == "predislovie":
+            body_start = i
+            break
+    if body_start is None:
+        fail("could not find Предисловие heading in source")
+        return 1
+    front_headings = headings[:body_start]
+    body_headings = headings[body_start:]
+    body_h2 = [h for h in body_headings if h[0] == 2]
+    body_h3 = [h for h in body_headings if h[0] == 3]
+    check(len(front_headings) == 2, f"front matter has title + subtitle headings ({len(front_headings)})")
+    check(len(body_h2) >= 1, f"body level-2 sections found ({len(body_h2)})")
+
     # 2. Generated Typst markup
-    check(len(re.findall(r"^<([^<>]+)>$", screen_typ, re.M)) == 555, "all 555 heading labels present in Typst")
-    link_targets = set(re.findall(r"#link\(<([^<>]+)>\)", body_typ))
-    ref_targets = re.findall(r"#ref\(<([^<>]+)>", body_typ)
-    check(len(re.findall(r"#link\(<", body_typ)) == 39, "39 internal Typst links emitted")
-    check(len(ref_targets) == 39, "39 page references emitted")
-    check(link_targets <= set(ids) and set(ref_targets) <= set(ids), "all link/ref targets exist")
+    label_lines = re.findall(r"^<([^<>]+)>$", screen_typ, re.M)
+    check(len(label_lines) == len(headings), f"all {len(headings)} heading labels present in Typst")
+    check(set(label_lines) == id_set, "Typst heading labels match source IDs")
+    link_ids = re.findall(r"#link\(<([^<>]+)>", body_typ)
+    ref_ids = re.findall(r"#ref\(<([^<>]+)>", body_typ)
+    check(len(link_ids) == len(source_links), f"{len(source_links)} internal Typst links emitted")
+    check(len(ref_ids) == len(source_links), f"{len(source_links)} page references emitted")
+    check(link_ids == source_links, "Typst link order/targets match the Markdown source")
+    check(ref_ids == link_ids, "every internal link is followed by its page reference")
+    check(set(link_ids) <= id_set, "all link/ref targets exist")
     check("#cite(" not in screen_typ and "#cite(" not in print_typ, "no accidental citation nodes")
     check("#fnf-toc()" in screen_typ, "automatic TOC is included")
+    check(
+        "#set page(numbering: \"1\"" in print_typ and "#counter(page).update(1)" in print_typ,
+        "body page numbering restarts at 1 after front matter",
+    )
     check("#columns(" not in body_typ and "#columns(" not in screen_typ, "single-column layout (no column wrappers)")
-    check(body_typ.count("#table(") == 208, "208 tables rendered")
-    check(body_typ.count("table.header(") == 208, "all tables keep repeating headers")
-    check(body_typ.count("#fnf-table[") == 208, "all tables go through fnf-table wrapper")
-    check(body_typ.count("#fnf-keep[") > 0, f"headings are grouped with their tables ({body_typ.count('#fnf-keep[')} groups)")
+    check(body_typ.count("#table(") == n_tables, f"{n_tables} tables rendered")
+    check(body_typ.count("table.header(") == n_tables, "all tables keep repeating headers")
+    check(body_typ.count("#fnf-table[") == n_tables, "all tables go through fnf-table wrapper")
     check("#figure(" not in body_typ, "tables are not wrapped in unbreakable figure blocks")
-    check("<br>" not in body_typ and "#linebreak()" in body_typ, "HTML <br> converted to Typst linebreak")
-    # Every body level-2 heading must start a new page.
+    check("#fnf-keep[" not in body_typ, "legacy fnf-keep grouping removed")
+    check("block(sticky: true" in print_typ, "headings/lead-ins use sticky keep-with-next")
+    check(
+        "show table.cell: set block(breakable: false)" in print_typ,
+        "table rows are unbreakable across pages",
+    )
+    check("<br>" not in body_typ and (
+        "<br>" not in src or "#linebreak()" in body_typ
+    ), "HTML <br> converted to Typst linebreak")
+    meta_src = len(re.findall(r"^- \*\*Способ обучения:\*\*", src, re.M))
+    check(
+        body_typ.count("#fnf-meta[") == meta_src,
+        f"education metadata lists wrapped ({body_typ.count('#fnf-meta[')}/{meta_src})",
+    )
+    check(body_typ.count("#fnf-stat[") > 0, f"stat blocks wrapped ({body_typ.count('#fnf-stat[')})")
+    check(body_typ.count("#fnf-keepnext[") > 0, f"table lead-ins kept with tables ({body_typ.count('#fnf-keepnext[')})")
+
+    # Every body level-2 heading starts a new page.
     typ_lines = print_typ.splitlines()
     after_toc = False
     bad_h2 = []
@@ -130,9 +202,15 @@ def main() -> int:
                 k -= 1
             if k < 0 or "#pagebreak(weak: true)" not in typ_lines[k]:
                 bad_h2.append(line.strip())
-    check(h2_seen == 10 and not bad_h2, f"all 10 level-2 sections start on a new page (found {h2_seen}) {bad_h2[:3]}")
+    check(
+        h2_seen == len(body_h2) and not bad_h2,
+        f"all {len(body_h2)} level-2 sections start on a new page (found {h2_seen}) {bad_h2[:3]}",
+    )
+
     break_pages = re.findall(r"#fnf-break-page\(([^)]*)\)", body_typ)
     check(len(break_pages) == 0, f"no illustrations inserted into the book (found {len(break_pages)})")
+    ill_funcs = ["fnf-break-page", "fnf-break-wide", "fnf-illustration-column"]
+    check(all(f"#let {f}" in book_typ for f in ill_funcs), "illustration placement functions preserved")
 
     # 3. PDFs
     screen = fitz.open(SCREEN)
@@ -153,8 +231,16 @@ def main() -> int:
     check(screen.page_count == printer.page_count + 1, "screen has cover page, print has none")
     check(len(screen[0].get_images(full=True)) == 1, "screen page 1 is the cover image")
     check(len(printer[0].get_images(full=True)) == 0, "print page 1 is the title page")
+    check("FAME & FORTUNE" in printer[0].get_text(), "title page carries the book title")
+    check("Авторский текст книги" in printer[1].get_text(), "publication/license page present")
+    toc_page_index = None
+    for i, page in enumerate(printer[:8]):
+        if "Содержание" in page.get_text():
+            toc_page_index = i
+            break
+    check(toc_page_index is not None, "TOC page present in front matter")
 
-    # 4. Headings visible in both PDFs
+    # 7. Headings visible in both PDFs
     screen_text = normalize("\n".join(p.get_text() for p in screen))
     print_text = normalize("\n".join(p.get_text() for p in printer))
     missing_screen = [h for h in headings if normalize(h[1]) not in screen_text]
@@ -164,14 +250,103 @@ def main() -> int:
     for h in missing_screen[:10]:
         print("       missing:", h)
 
-    # 5. Navigation
-    check("Содержание" in screen[2].get_text() or "Содержание" in screen[1].get_text(), "TOC page present")
+    # 4. Bookmarks and navigation
+    toc_print = printer.get_toc()
     toc_screen = screen.get_toc()
-    check(len(toc_screen) >= 550, f"PDF bookmarks cover headings ({len(toc_screen)} entries)")
-    internal_links = [l for p in screen for l in p.get_links()]
-    check(len(internal_links) >= 120, f"clickable internal links present ({len(internal_links)})")
+    check(
+        len(toc_print) == len(body_headings) and len(toc_screen) == len(body_headings),
+        f"PDF bookmarks cover all {len(body_headings)} body headings "
+        f"(print {len(toc_print)}, screen {len(toc_screen)})",
+    )
+    if len(toc_print) == len(body_headings):
+        title_mismatch = [
+            (h[1], entry[1])
+            for h, entry in zip(body_headings, toc_print)
+            if normalize(h[1]) != normalize(entry[1])
+        ]
+        check(not title_mismatch, f"bookmark titles/order match source headings ({len(title_mismatch)} mismatches)")
+    if len(toc_screen) == len(body_headings) and len(toc_print) == len(body_headings):
+        shift_bad = [
+            (id_, tp[2], ts[2])
+            for id_, tp, ts in zip(ids[body_start:], toc_print, toc_screen)
+            if ts[2] != tp[2] + 1
+        ]
+        check(not shift_bad, "screen bookmarks are shifted exactly by the cover page")
 
-    # 6. Fonts
+    page_of_id_print = {}
+    page_of_id_screen = {}
+    if len(toc_print) == len(body_headings):
+        page_of_id_print = {h[2]: entry[2] for h, entry in zip(body_headings, toc_print)}
+    if len(toc_screen) == len(body_headings):
+        page_of_id_screen = {h[2]: entry[2] for h, entry in zip(body_headings, toc_screen)}
+
+    first_body_print = toc_print[0][2] if toc_print else None
+    first_body_screen = toc_screen[0][2] if toc_screen else None
+    check(
+        first_body_print is not None
+        and toc_page_index is not None
+        and first_body_print > toc_page_index + 1,
+        f"body begins after title/imprint/TOC (print page {first_body_print})",
+    )
+
+    # 5. Page numbering and internal links in both PDFs
+    def footer_words(page: fitz.Page) -> list[str]:
+        limit = (297.0 - geometry["bottom"] + 1.0) * MM
+        return [w[4] for w in page.get_text("words") if w[1] > limit]
+
+    for doc_name, doc, first_body, page_of_id in (
+        ("print", printer, first_body_print, page_of_id_print),
+        ("screen", screen, first_body_screen, page_of_id_screen),
+    ):
+        if not first_body or not page_of_id:
+            continue
+        offset = first_body - 1
+        bad_folios = []
+        for pno, page in enumerate(doc, start=1):
+            foot = footer_words(page)
+            if pno >= first_body:
+                expected = str(pno - offset)
+                if foot != [expected]:
+                    bad_folios.append((pno, foot, expected))
+            else:
+                if foot:
+                    bad_folios.append((pno, foot, "none"))
+        check(not bad_folios, f"{doc_name}: folios correct (front matter unnumbered, body starts at 1) {bad_folios[:3]}")
+
+        internal = []
+        bad_named = []
+        bad_dest = []
+        for pno, page in enumerate(doc, start=1):
+            for link in page.get_links():
+                nd = link.get("nameddest")
+                if not nd:
+                    continue
+                internal.append((pno, page, nd))
+                if nd not in id_set:
+                    bad_named.append((pno, nd))
+                elif page_of_id and link.get("page") is not None:
+                    if link["page"] + 1 != page_of_id[nd]:
+                        bad_dest.append((pno, nd, link["page"] + 1, page_of_id[nd]))
+        min_internal = len(source_links) + len(body_h2) + len(body_h3)
+        check(len(internal) >= min_internal, f"{doc_name}: clickable internal links present ({len(internal)})")
+        check(not bad_named, f"{doc_name}: all internal link targets resolve ({len(bad_named)} bad)")
+        check(not bad_dest, f"{doc_name}: all internal links point to their heading pages ({len(bad_dest)} bad)")
+
+        # Check displayed page references: every internal link on a body page
+        # must have the corresponding ", с. N" number on that page.
+        ref_bad = []
+        if page_of_id:
+            for pno, page, nd in internal:
+                if pno < first_body:
+                    continue
+                expected_ref = page_of_id[nd] - offset
+                text = normalize(page.get_text())
+                refs_on_page = {int(n) for n in re.findall(r"с\.\s*(\d+)", text)}
+                if expected_ref not in refs_on_page:
+                    ref_bad.append((pno, nd, expected_ref))
+        check(not ref_bad, f"{doc_name}: displayed page references match link destinations ({len(ref_bad)} bad)")
+
+    # 9. Fonts
     for path in (SCREEN, PRINT):
         out = subprocess.check_output(["pdffonts", str(path)], text=True)
         lines = [l for l in out.splitlines()[2:] if l.strip()]
@@ -179,7 +354,6 @@ def main() -> int:
         wrong_fonts = []
         for line in lines:
             parts = line.split()
-            # columns: name type encoding emb sub uni object ID
             emb = parts[-5] if len(parts) >= 5 else "no"
             if emb != "yes":
                 not_embedded.append(line)
@@ -193,7 +367,7 @@ def main() -> int:
         check(not wrong_fonts and any("NotoSerif" in l for l in lines),
               f"{path.name}: fonts are Noto Serif (+ rune/Arabic/math fallbacks) {wrong_fonts}")
 
-    # 7. Special glyphs from the source are present in the PDF
+    # 10. Special glyphs from the source are present in the PDF
     special = sorted(
         {
             c
@@ -207,27 +381,39 @@ def main() -> int:
     missing_chars = [c for c in special if c not in screen_text]
     check(not missing_chars, f"all special source glyphs present ({len(special)} checked) {missing_chars[:5]}")
 
+    # 11. No blank pages
+    blank = []
+    for name, doc in (("screen", screen), ("print", printer)):
+        for i, page in enumerate(doc):
+            if not page.get_text().strip() and not page.get_images(full=True):
+                blank.append((name, i + 1))
+    check(not blank, f"no blank pages ({blank[:5]})")
+
     # 8. Horizontal type area
     max_dev = 0.0
     worst = None
-    for i, page in enumerate(screen):
-        if i == 0:
-            continue
-        if page.get_images(full=True) and not page.get_text().strip():
-            continue
-        left = 23 if (i + 1) % 2 == 1 else 17
-        right = 210 - (17 if (i + 1) % 2 == 1 else 23)
-        for word in page.get_text("words"):
-            x0, x1 = word[0] / MM, word[2] / MM
-            dev = max(left - x0, x1 - right)
-            if dev > max_dev:
-                max_dev = dev
-                worst = (i + 1, round(x0, 2), round(x1, 2), left, right, word[4])
+    for name, doc in (("screen", screen), ("print", printer)):
+        for i, page in enumerate(doc):
+            if page.get_images(full=True) and not page.get_text().strip():
+                continue
+            pno = i + 1
+            if pno % 2 == 1:
+                left = geometry["inside"]
+                right = 210.0 - geometry["outside"]
+            else:
+                left = geometry["outside"]
+                right = 210.0 - geometry["inside"]
+            for word in page.get_text("words"):
+                x0, x1 = word[0] / MM, word[2] / MM
+                dev = max(left - x0, x1 - right)
+                if dev > max_dev:
+                    max_dev = dev
+                    worst = (name, pno, round(x0, 2), round(x1, 2), left, right, word[4])
     check(max_dev <= TOL_MM, f"no text outside horizontal type area (max deviation {max_dev:.2f} mm)")
     if worst and max_dev > TOL_MM:
         print("       worst:", worst)
 
-    # 9. Images and resolution warnings
+    # 12. Images and resolution warnings
     page_images = [(p.number + 1, p) for p in screen if p.get_images(full=True)]
     check(len(page_images) == 1, f"only cover image in screen, no illustrations (found {len(page_images)})")
     print_image_pages = [p.number + 1 for p in printer if p.get_images(full=True)]
