@@ -168,6 +168,29 @@ def main() -> int:
     check(body_typ.count("#table(") == n_tables, f"{n_tables} tables rendered")
     check(body_typ.count("table.header(") == n_tables, "all tables keep repeating headers")
     check(body_typ.count("#fnf-table[") == n_tables, "all tables go through fnf-table wrapper")
+    table_widths = []
+    for m in re.finditer(r"columns:\s*\(([^)]+)\)", body_typ):
+        cols = [float(x.strip().rstrip("%")) for x in m.group(1).split(",") if x.strip()]
+        table_widths.append(sum(cols))
+    compact_widths = [w for w in table_widths if w < 99.5]
+    full_widths = [w for w in table_widths if w >= 99.5]
+    check(
+        len(table_widths) == n_tables,
+        f"table column widths found for all {n_tables} tables",
+    )
+    check(
+        len(compact_widths) > 0 and len(full_widths) > 0,
+        f"both table width categories present (compact {len(compact_widths)}, full {len(full_widths)})",
+    )
+    check(
+        all(41.5 <= w <= 75.5 for w in compact_widths),
+        f"compact tables stay within 42-75% of the type area "
+        f"(min {min(compact_widths, default=0):.1f}%, max {max(compact_widths, default=0):.1f}%)",
+    )
+    check(
+        all(99.5 <= w <= 100.5 for w in full_widths),
+        f"full-width tables keep the type area width (max {max(full_widths, default=0):.1f}%)",
+    )
     check("#figure(" not in body_typ, "tables are not wrapped in unbreakable figure blocks")
     check("#fnf-keep[" not in body_typ, "legacy fnf-keep grouping removed")
     check("block(sticky: true" in print_typ, "headings/lead-ins use sticky keep-with-next")
