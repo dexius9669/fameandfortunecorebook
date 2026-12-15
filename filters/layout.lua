@@ -4,13 +4,44 @@
 --   #frontmatter[ title block ]
 --   #license[ license paragraph ]
 --   TOC (#fnf-toc)
---   page breaks before every level-2 heading (parts, appendices, preface)
+--   continuous body flow (no forced pages before parts; tables may split)
+
+local function unwrap_table_figures(s)
+  -- Pandoc wraps every table in #figure(align(center)[#table(...)], kind: table).
+  -- Typst figures are not breakable, which clips long tables and leaves huge
+  -- blank gaps; expose the inner #align(center)[#table(...)] directly instead.
+  local FIG_START = "#figure(\n  align(center)[#table("
+  local FIG_END = "\n  )]\n  , kind: table\n  )"
+  local PREFIX_LEN = #("#figure(\n  ")
+  local KEEP_END = #("\n  )]")
+  local out = {}
+  local pos = 1
+  while true do
+    local start_idx, start_end = s:find(FIG_START, pos, true)
+    if not start_idx then
+      out[#out + 1] = s:sub(pos)
+      break
+    end
+    local end_start, end_finish = s:find(FIG_END, start_end, true)
+    if not end_start then
+      out[#out + 1] = s:sub(pos)
+      break
+    end
+    out[#out + 1] = s:sub(pos, start_idx - 1)
+    local inner_start = start_idx + PREFIX_LEN
+    local inner_end = end_start + KEEP_END - 1
+    out[#out + 1] = "#" .. s:sub(inner_start, inner_end)
+    pos = end_finish + 1
+  end
+  return table.concat(out)
+end
 
 local function render(blocks)
   if #blocks == 0 then
     return ""
   end
-  return pandoc.write(pandoc.Pandoc(blocks), "typst")
+  local typst = pandoc.write(pandoc.Pandoc(blocks), "typst")
+  return unwrap_table_figures(typst)
 end
 
 local function is_break_block(b)
@@ -83,7 +114,7 @@ function Pandoc(doc)
   local chunk = pandoc.List()
   local function flush()
     if #chunk > 0 then
-      add(render(chunk) .. "\n")
+      add(render(chunk) .. "\n\n")
       chunk = pandoc.List()
     end
   end
@@ -92,11 +123,10 @@ function Pandoc(doc)
     local b = blocks[i]
     if b.t == "Header" and b.level == 2 then
       flush()
-      add("#pagebreak(weak: true)\n")
-      add(render({ b }) .. "\n")
+      add(render({ b }) .. "\n\n")
     elseif is_break_block(b) then
       flush()
-      add(b.text .. "\n")
+      add(b.text .. "\n\n")
     else
       chunk:insert(b)
     end

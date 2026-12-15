@@ -18,7 +18,7 @@
   numbering: "1",
   supplement: [с.],
   header: context {
-    let p = counter(page).get().first()
+    let p = here().page()
     if p > 1 {
       let next_hs = query(heading.where(level: 2).after(here())).filter(h => h.outlined)
       // На странице открытия части заголовок уже стоит вверху — колонтитул не нужен.
@@ -31,9 +31,9 @@
     }
   },
   footer: context {
-    let p = counter(page).get().first()
+    let p = here().page()
     if p > 1 {
-      align(center, text(size: 9pt, counter(page).display("1")))
+      align(center, text(size: 9pt, str(p)))
     }
   },
 )
@@ -53,7 +53,7 @@
 
 #set par(
   justify: true,
-  leading: 0.55em,
+  leading: 0.45em,
   spacing: 0.65em,
 )
 
@@ -61,36 +61,32 @@
 #show heading.where(level: 1): it => block(
   above: 0em,
   below: 0.7em,
-  sticky: true,
   text(size: 24pt, weight: "bold", hyphenate: false, it.body),
 )
 #show heading.where(level: 2): it => block(
-  above: 0em,
+  above: 2.2em,
   below: 1.1em,
-  sticky: true,
   text(size: 24pt, weight: "bold", hyphenate: false, it.body),
 )
 #show heading.where(level: 3): it => block(
   above: 1.4em,
   below: 0.55em,
-  sticky: true,
   text(size: 16pt, weight: "bold", hyphenate: false, it.body),
 )
 #show heading.where(level: 4): it => block(
   above: 1.05em,
   below: 0.45em,
-  sticky: true,
   text(size: 12.5pt, weight: "bold", hyphenate: false, it.body),
 )
 #show heading.where(level: 5): it => block(
   above: 0.85em,
   below: 0.35em,
-  sticky: true,
   text(size: 10.5pt, weight: "bold", hyphenate: false, it.body),
 )
 
 // Таблицы
-#show table: set text(size: 9pt)
+#show table: set text(size: 9pt, hyphenate: false)
+#show table: set par(justify: false)
 #set table(
   inset: 4pt,
   stroke: none,
@@ -102,7 +98,6 @@
     white
   },
 )
-#show figure.where(kind: table): set block(above: 0.6em, below: 0.8em)
 #show figure.caption: set text(size: 9pt, style: "italic")
 
 // Ссылки (цвет переопределяется в screen.typ / print.typ)
