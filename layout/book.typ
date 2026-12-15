@@ -40,8 +40,8 @@
 
 #set text(
   font: (
-    "Libertinus Serif",
     "Noto Serif",
+    "Noto Sans Math",
     "Noto Sans Runic",
     "Noto Sans Arabic",
   ),
@@ -88,7 +88,7 @@
 #show table: set text(size: 9pt, hyphenate: false)
 #show table: set par(justify: false)
 #set table(
-  inset: 4pt,
+  inset: 3pt,
   stroke: none,
   fill: (x, y) => if y == 0 {
     luma(215)
@@ -130,6 +130,34 @@
   set par(justify: true, leading: 0.5em)
   align(center, block(width: 85%, above: 30mm)[#body])
 }
+
+// Заголовок и следующие за ним абзацы вместе с первой таблицей раздела:
+// держим группой на одной странице, если она помещается; если группа выше
+// страницы (например, с таблицей выше полосы), начинаем её с новой страницы,
+// чтобы заголовок всё равно оказался над таблицей.
+#let fnf-keep(body) = context {
+  let group-height = measure(block(width: 170mm, body), width: 170mm).height
+  if group-height <= 252mm {
+    block(width: 100%, breakable: false, body)
+  } else {
+    pagebreak(weak: true)
+    block(width: 100%, breakable: true, body)
+  }
+}
+
+// Таблица: целиком на одной странице; разрыв между страницами разрешён
+// только если таблица физически выше полосы набора (257 мм).
+#let fnf-table(body) = layout(size => {
+  let table-height = measure(block(width: size.width, body), width: size.width).height
+  let fits-page = table-height <= 252mm
+  block(
+    width: 100%,
+    breakable: not fits-page,
+    above: 0.6em,
+    below: 0.8em,
+    body,
+  )
+})
 
 // Автоматическое оглавление (одна колонка)
 #let fnf-toc() = {

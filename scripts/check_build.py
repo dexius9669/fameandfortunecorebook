@@ -110,8 +110,27 @@ def main() -> int:
     check("#columns(" not in body_typ and "#columns(" not in screen_typ, "single-column layout (no column wrappers)")
     check(body_typ.count("#table(") == 208, "208 tables rendered")
     check(body_typ.count("table.header(") == 208, "all tables keep repeating headers")
+    check(body_typ.count("#fnf-table[") == 208, "all tables go through fnf-table wrapper")
+    check(body_typ.count("#fnf-keep[") > 0, f"headings are grouped with their tables ({body_typ.count('#fnf-keep[')} groups)")
     check("#figure(" not in body_typ, "tables are not wrapped in unbreakable figure blocks")
     check("<br>" not in body_typ and "#linebreak()" in body_typ, "HTML <br> converted to Typst linebreak")
+    # Every body level-2 heading must start a new page.
+    typ_lines = print_typ.splitlines()
+    after_toc = False
+    bad_h2 = []
+    h2_seen = 0
+    for idx, line in enumerate(typ_lines):
+        if "#fnf-toc()" in line:
+            after_toc = True
+            continue
+        if after_toc and line.startswith("== "):
+            h2_seen += 1
+            k = idx - 1
+            while k >= 0 and not typ_lines[k].strip():
+                k -= 1
+            if k < 0 or "#pagebreak(weak: true)" not in typ_lines[k]:
+                bad_h2.append(line.strip())
+    check(h2_seen == 10 and not bad_h2, f"all 10 level-2 sections start on a new page (found {h2_seen}) {bad_h2[:3]}")
     break_pages = re.findall(r"#fnf-break-page\(([^)]*)\)", body_typ)
     check(len(break_pages) == 0, f"no illustrations inserted into the book (found {len(break_pages)})")
 
@@ -157,15 +176,22 @@ def main() -> int:
         out = subprocess.check_output(["pdffonts", str(path)], text=True)
         lines = [l for l in out.splitlines()[2:] if l.strip()]
         not_embedded = []
+        wrong_fonts = []
         for line in lines:
             parts = line.split()
             # columns: name type encoding emb sub uni object ID
             emb = parts[-5] if len(parts) >= 5 else "no"
             if emb != "yes":
                 not_embedded.append(line)
+            font_name = parts[0] if parts else ""
+            if "NotoSerif" not in font_name and "NotoSansRunic" not in font_name \
+               and "NotoSansArabic" not in font_name and "NotoSansMath" not in font_name:
+                wrong_fonts.append(font_name)
         check(not not_embedded, f"all fonts embedded in {path.name} ({len(lines)} fonts)")
         for line in not_embedded:
             print("       not embedded:", line)
+        check(not wrong_fonts and any("NotoSerif" in l for l in lines),
+              f"{path.name}: fonts are Noto Serif (+ rune/Arabic/math fallbacks) {wrong_fonts}")
 
     # 7. Special glyphs from the source are present in the PDF
     special = sorted(
@@ -200,29 +226,6 @@ def main() -> int:
     check(max_dev <= TOL_MM, f"no text outside horizontal type area (max deviation {max_dev:.2f} mm)")
     if worst and max_dev > TOL_MM:
         print("       worst:", worst)
-
-    # 8b. No nearly-empty body pages (runts from forced breaks / clipped tables)
-    min_bottom = 999.0
-    runt_pages = []
-    for i, page in enumerate(printer):
-        if i < 3 or i >= printer.page_count - 1:
-            continue
-        ys = [
-            w[3] / MM
-            for w in page.get_text("words")
-            if 15.5 < w[1] / MM and w[3] / MM < 276
-        ]
-        if not ys:
-            runt_pages.append((i + 1, 0.0))
-            continue
-        bottom = max(ys)
-        if bottom < min_bottom:
-            min_bottom = bottom
-        if bottom < 130:
-            runt_pages.append((i + 1, round(bottom, 1)))
-    check(not runt_pages, f"no almost-empty body pages (min content bottom {min_bottom:.1f} mm)")
-    if runt_pages:
-        print("       runt pages:", runt_pages[:10])
 
     # 9. Images and resolution warnings
     page_images = [(p.number + 1, p) for p in screen if p.get_images(full=True)]

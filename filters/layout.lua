@@ -30,7 +30,7 @@ local function unwrap_table_figures(s)
     out[#out + 1] = s:sub(pos, start_idx - 1)
     local inner_start = start_idx + PREFIX_LEN
     local inner_end = end_start + KEEP_END - 1
-    out[#out + 1] = "#" .. s:sub(inner_start, inner_end)
+    out[#out + 1] = "#fnf-table[\n#" .. s:sub(inner_start, inner_end) .. "\n]"
     pos = end_finish + 1
   end
   return table.concat(out)
@@ -111,6 +111,25 @@ function Pandoc(doc)
   add("#fnf-toc()\n")
   add("#pagebreak(weak: true)\n")
 
+  -- Keep each heading with everything up to its first table (if any table
+  -- follows before the next heading), so a heading never stays on the previous
+  -- page while its table moves to the next one.
+  local group_open, group_close = {}, {}
+  for i = body_start, #blocks do
+    local b = blocks[i]
+    if b.t == "Header" and b.level >= 3 then
+      local j = i + 1
+      while j <= #blocks and blocks[j].t ~= "Header" do
+        if blocks[j].t == "Table" then
+          group_open[i] = true
+          group_close[j] = true
+          break
+        end
+        j = j + 1
+      end
+    end
+  end
+
   local chunk = pandoc.List()
   local function flush()
     if #chunk > 0 then
@@ -123,12 +142,19 @@ function Pandoc(doc)
     local b = blocks[i]
     if b.t == "Header" and b.level == 2 then
       flush()
+      add("#pagebreak(weak: true)\n\n")
       add(render({ b }) .. "\n\n")
     elseif is_break_block(b) then
       flush()
       add(b.text .. "\n\n")
     else
+      if group_open[i] then
+        chunk:insert(pandoc.RawBlock("typst", "#fnf-keep["))
+      end
       chunk:insert(b)
+      if group_close[i] then
+        chunk:insert(pandoc.RawBlock("typst", "]"))
+      end
     end
   end
   flush()
