@@ -10,7 +10,7 @@ PANDOC = pandoc "$(SOURCE)" \
 	--lua-filter=filters/illustrations.lua \
 	--lua-filter=filters/layout.lua
 
-.PHONY: all screen print cover body check clean
+.PHONY: all screen print cover body table-sample check clean
 
 all: screen print cover
 
@@ -40,6 +40,15 @@ print: .print.typ | $(BUILD)
 cover: .cover.typ | $(BUILD)
 	typst compile .cover.typ "$(BUILD)/fnf-cover.pdf"
 
+# Альтернативный образец: прежнее сплошное центрирование ячеек таблиц
+# рядом с основным вариантом (числовые колонки по центру, текстовые влево).
+table-sample: | $(BUILD)
+	FNF_TABLE_ALIGN=center $(PANDOC) -o .body.centered.typ
+	cat layout/book.typ layout/print.typ .body.centered.typ > .centered.typ
+	typst compile .centered.typ "$(BUILD)/fnf-tables-centered.pdf"
+	python3 scripts/make_table_sample.py "$(BUILD)/fnf-print.pdf" "$(BUILD)/fnf-tables-centered.pdf" "$(BUILD)/fnf-tables-comparison.pdf"
+	rm -f .body.centered.typ .centered.typ
+
 check: all
 	qpdf --check "$(BUILD)/fnf-screen.pdf"
 	qpdf --check "$(BUILD)/fnf-print.pdf"
@@ -48,4 +57,4 @@ check: all
 
 clean:
 	rm -rf "$(BUILD)"
-	rm -f .body.typ .screen.typ .print.typ .cover.typ
+	rm -f .body.typ .screen.typ .print.typ .cover.typ .body.centered.typ .centered.typ
