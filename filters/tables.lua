@@ -1,11 +1,6 @@
--- Prepare tables for the two-column layout:
--- 1) assign content-aware column widths (Pandoc otherwise infers widths from
---    the Draft separator dashes, which produces absurd 2%-wide columns);
--- 2) mark wide tables (4+ columns, or a cell longer than 80 characters) with
---    the class "wide"; layout.lua places them across both columns.
-
-local WIDE_MIN_COLUMNS = 4
-local WIDE_MIN_CELL_CHARS = 80
+-- Prepare tables for the single-column A4 layout:
+-- assign content-aware column widths. Pandoc otherwise infers widths from the
+-- Draft separator dashes, which produces absurd 2%-wide columns.
 
 local function text_len(s)
   if utf8 and utf8.len then
@@ -22,9 +17,6 @@ local function scan_rows(rows, state)
     for j, cell in ipairs(row.cells) do
       local s = pandoc.utils.stringify(cell.contents or cell)
       local n = text_len(s)
-      if n > state.max_cell then
-        state.max_cell = n
-      end
       if j <= state.ncols and n > state.col_max[j] then
         state.col_max[j] = n
       end
@@ -36,7 +28,6 @@ function Table(el)
   local ncols = #el.colspecs
   local state = {
     ncols = ncols,
-    max_cell = 0,
     col_max = {},
   }
   for j = 1, ncols do
@@ -63,8 +54,5 @@ function Table(el)
     el.colspecs[j][2] = weights[j] / total
   end
 
-  if ncols >= WIDE_MIN_COLUMNS or state.max_cell >= WIDE_MIN_CELL_CHARS then
-    el.attr.classes:insert("wide")
-  end
   return el
 end

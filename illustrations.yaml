@@ -1,31 +1,8 @@
 # Иллюстрации книги.
-# Ключ — идентификатор заголовка из Fame_and_Fortune_3.3.20.md ({#id}).
+# Вставка иллюстраций в книгу временно отключена: реестр пуст.
+# Механизм сохранён: ключ — идентификатор заголовка из Fame_and_Fortune_3.3.20.md ({#id}).
 # file       — путь относительно корня проекта
 # placement  — chapter-opening | full-page | after-heading | column
 # width      — ширина изображения (например 100% или 70%)
 # caption    — подпись (необязательно)
-illustrations:
-  chast-i-osnovy:
-    file: assets/illustrations/IMG_6612.PNG
-    placement: chapter-opening
-    width: 100%
-  chast-ii-dlya-igroka:
-    file: assets/illustrations/IMG_6613.PNG
-    placement: chapter-opening
-    width: 100%
-  chast-iii-dlya-referi:
-    file: assets/illustrations/IMG_6614.PNG
-    placement: chapter-opening
-    width: 100%
-  prilozhenie-i-o-monstrah-i-lyudyah:
-    file: assets/illustrations/IMG_6615.PNG
-    placement: chapter-opening
-    width: 100%
-  prilozhenie-ii-o-charah-pesnyah-i-runah:
-    file: assets/illustrations/IMG_6616.PNG
-    placement: chapter-opening
-    width: 100%
-  prilozhenie-iii-o-sokrovischah:
-    file: assets/illustrations/IMG_6617.PNG
-    placement: chapter-opening
-    width: 100%
+illustrations: {}

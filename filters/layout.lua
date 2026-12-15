@@ -1,10 +1,9 @@
 -- Final Pandoc -> Typst stage: wrap content into the book's page regions.
 --
--- Produces:
+-- Single-column A4 layout produces:
 --   #frontmatter[ title block ]
 --   #license[ license paragraph ]
 --   TOC (#fnf-toc)
---   #columns(2, gutter: 6mm)[ ... ] chunks between full-width break blocks
 --   page breaks before every level-2 heading (parts, appendices, preface)
 
 local function render(blocks)
@@ -15,24 +14,7 @@ local function render(blocks)
 end
 
 local function is_break_block(b)
-  if b.t == "RawBlock" and b.format == "typst" and b.text:match("^#fnf%-break") then
-    return true
-  end
-  if b.t == "Table" then
-    for _, cls in ipairs(b.attr.classes) do
-      if cls == "wide" then
-        return true
-      end
-    end
-  end
-  return false
-end
-
-local function render_break(b)
-  if b.t == "Table" then
-    return "#fnf-wide[\n" .. render({ b }) .. "\n]"
-  end
-  return b.text
+  return b.t == "RawBlock" and b.format == "typst" and b.text:match("^#fnf%-break") ~= nil
 end
 
 local function starts_with(s, prefix)
@@ -101,7 +83,7 @@ function Pandoc(doc)
   local chunk = pandoc.List()
   local function flush()
     if #chunk > 0 then
-      add("#columns(2, gutter: 6mm)[\n" .. render(chunk) .. "\n]\n")
+      add(render(chunk) .. "\n")
       chunk = pandoc.List()
     end
   end
@@ -111,11 +93,10 @@ function Pandoc(doc)
     if b.t == "Header" and b.level == 2 then
       flush()
       add("#pagebreak(weak: true)\n")
-      -- Part / appendix headings span the full page width above the columns.
       add(render({ b }) .. "\n")
     elseif is_break_block(b) then
       flush()
-      add(render_break(b) .. "\n")
+      add(b.text .. "\n")
     else
       chunk:insert(b)
     end

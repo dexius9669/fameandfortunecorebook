@@ -93,27 +93,26 @@ def main() -> int:
         "manual «Содержание» section removed from source",
     )
     refs = re.findall(r"\(см\. ([^)]*)\)", src)
-    check(len(refs) == 37, f"37 explicit (см. ...) references (found {len(refs)})")
+    check(len(refs) == 38, f"38 explicit (см. ...) references (found {len(refs)})")
     check(all("](" in r for r in refs), "every (см. ...) reference contains a link")
-    check(len(re.findall(r"\]\(#[A-Za-z0-9_-]+\)", src)) == 38, "38 internal Markdown links in source")
+    check(len(re.findall(r"\]\(#[A-Za-z0-9_-]+\)", src)) == 39, "39 internal Markdown links in source")
     check("@pcspeoplestoo" not in src.replace(r"\@pcspeoplestoo", ""), "author @handle escaped")
 
     # 2. Generated Typst markup
     check(len(re.findall(r"^<([^<>]+)>$", screen_typ, re.M)) == 555, "all 555 heading labels present in Typst")
     link_targets = set(re.findall(r"#link\(<([^<>]+)>\)", body_typ))
     ref_targets = re.findall(r"#ref\(<([^<>]+)>", body_typ)
-    check(len(re.findall(r"#link\(<", body_typ)) == 38, "38 internal Typst links emitted")
-    check(len(ref_targets) == 38, "38 page references emitted")
+    check(len(re.findall(r"#link\(<", body_typ)) == 39, "39 internal Typst links emitted")
+    check(len(ref_targets) == 39, "39 page references emitted")
     check(link_targets <= set(ids) and set(ref_targets) <= set(ids), "all link/ref targets exist")
     check("#cite(" not in screen_typ and "#cite(" not in print_typ, "no accidental citation nodes")
     check("#fnf-toc()" in screen_typ, "automatic TOC is included")
+    check("#columns(" not in body_typ and "#columns(" not in screen_typ, "single-column layout (no column wrappers)")
     check(body_typ.count("#table(") == 208, "208 tables rendered")
     check(body_typ.count("table.header(") == 208, "all tables keep repeating headers")
     check("<br>" not in body_typ and "#linebreak()" in body_typ, "HTML <br> converted to Typst linebreak")
     break_pages = re.findall(r"#fnf-break-page\(([^)]*)\)", body_typ)
-    check(len(break_pages) == 6, f"6 configured illustrations emitted (found {len(break_pages)})")
-    wide_count = body_typ.count("#fnf-wide[")
-    check(wide_count > 0, f"wide tables use full-width wrapper ({wide_count})")
+    check(len(break_pages) == 0, f"no illustrations inserted into the book (found {len(break_pages)})")
 
     # 3. PDFs
     screen = fitz.open(SCREEN)
@@ -203,7 +202,9 @@ def main() -> int:
 
     # 9. Images and resolution warnings
     page_images = [(p.number + 1, p) for p in screen if p.get_images(full=True)]
-    check(len(page_images) == 7, f"cover + 6 illustration pages in screen (found {len(page_images)})")
+    check(len(page_images) == 1, f"only cover image in screen, no illustrations (found {len(page_images)})")
+    print_image_pages = [p.number + 1 for p in printer if p.get_images(full=True)]
+    check(not print_image_pages, f"no images in print book block (found pages {print_image_pages[:5]})")
     for pno, page in page_images:
         for info in page.get_image_info(xrefs=True):
             bbox = info["bbox"]
