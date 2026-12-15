@@ -110,6 +110,7 @@ def main() -> int:
     check("#columns(" not in body_typ and "#columns(" not in screen_typ, "single-column layout (no column wrappers)")
     check(body_typ.count("#table(") == 208, "208 tables rendered")
     check(body_typ.count("table.header(") == 208, "all tables keep repeating headers")
+    check("#figure(" not in body_typ, "tables are not wrapped in unbreakable figure blocks")
     check("<br>" not in body_typ and "#linebreak()" in body_typ, "HTML <br> converted to Typst linebreak")
     break_pages = re.findall(r"#fnf-break-page\(([^)]*)\)", body_typ)
     check(len(break_pages) == 0, f"no illustrations inserted into the book (found {len(break_pages)})")
@@ -199,6 +200,29 @@ def main() -> int:
     check(max_dev <= TOL_MM, f"no text outside horizontal type area (max deviation {max_dev:.2f} mm)")
     if worst and max_dev > TOL_MM:
         print("       worst:", worst)
+
+    # 8b. No nearly-empty body pages (runts from forced breaks / clipped tables)
+    min_bottom = 999.0
+    runt_pages = []
+    for i, page in enumerate(printer):
+        if i < 3 or i >= printer.page_count - 1:
+            continue
+        ys = [
+            w[3] / MM
+            for w in page.get_text("words")
+            if 15.5 < w[1] / MM and w[3] / MM < 276
+        ]
+        if not ys:
+            runt_pages.append((i + 1, 0.0))
+            continue
+        bottom = max(ys)
+        if bottom < min_bottom:
+            min_bottom = bottom
+        if bottom < 130:
+            runt_pages.append((i + 1, round(bottom, 1)))
+    check(not runt_pages, f"no almost-empty body pages (min content bottom {min_bottom:.1f} mm)")
+    if runt_pages:
+        print("       runt pages:", runt_pages[:10])
 
     # 9. Images and resolution warnings
     page_images = [(p.number + 1, p) for p in screen if p.get_images(full=True)]
