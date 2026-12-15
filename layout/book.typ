@@ -66,14 +66,14 @@
 
 #show heading.where(level: 1): it => block(
   above: 0pt,
-  below: 0.65em,
+  below: 0.75em,
   text(size: 24pt, weight: "bold", it.body),
 )
 
 // Заголовок крупного раздела / части / приложения открывает новую страницу
 // (разрыв ставит filters/layout.lua) и получает сдержанную заставку.
-#show heading.where(level: 2): it => block(width: 100%, above: 0pt, below: 0.95em)[
-  #v(11mm)
+#show heading.where(level: 2): it => block(width: 100%, above: 0pt, below: 1em)[
+  #v(4.5mm)
   #align(center)[
     #fnf-ornament(width: 38mm)
     #v(5.5mm)
@@ -84,21 +84,17 @@
 ]
 
 // Разделы внутри части. Sticky держит заголовок с первым блоком текста.
-#show heading.where(level: 3): it => block(sticky: true, width: 100%, above: 1.55em, below: 0.55em)[
+#show heading.where(level: 3): it => block(sticky: true, width: 100%, above: 1.55em, below: 1em)[
   #text(size: 15.5pt, weight: "bold", tracking: 0.005em, it.body)
 ]
 
-// Карточки/пункты (бестиарий, заклинания, профессии): тонкая линейка сверху
-// отделяет запись, не превращая её в «веб-карточку».
-#show heading.where(level: 4): it => block(sticky: true, width: 100%, above: 1.25em, below: 0.24em)[
-  #line(length: 100%, stroke: 0.35pt + luma(105))
-  #v(1.75mm)
+// Карточки/пункты (бестиарий, заклинания, профессии): иерархия задаётся
+// размером, насыщенностью и вертикальными отступами, без линеек.
+#show heading.where(level: 4): it => block(sticky: true, width: 100%, above: 1.65em, below: 0.85em)[
   #text(size: 12.2pt, weight: "bold", tracking: 0.005em, it.body)
 ]
 
-#show heading.where(level: 5): it => block(sticky: true, width: 100%, above: 1.15em, below: 0.16em)[
-  #line(length: 100%, stroke: 0.25pt + luma(155))
-  #v(1.45mm)
+#show heading.where(level: 5): it => block(sticky: true, width: 100%, above: 1.45em, below: 0.8em)[
   #text(size: 11.2pt, weight: "bold", tracking: 0.004em, it.body)
 ]
 
@@ -185,8 +181,10 @@
 #show table.cell: set block(breakable: false)
 
 // Внешние линейки таблицы: верхняя и нижняя, без заливки и вертикальной сетки.
+// Ширина блока следует ширине таблицы: компактные таблицы центрируются
+// вместе со своими линейками, полноширинные занимают всю полосу набора.
 #show table: it => block(
-  width: 100%,
+  width: auto,
   stroke: (top: 0.7pt + black, bottom: 0.7pt + black),
   above: 0.75em,
   below: 0.85em,

@@ -40,8 +40,8 @@ print: .print.typ | $(BUILD)
 cover: .cover.typ | $(BUILD)
 	typst compile .cover.typ "$(BUILD)/fnf-cover.pdf"
 
-# Альтернативный образец: прежнее сплошное центрирование ячеек таблиц
-# рядом с основным вариантом (числовые колонки по центру, текстовые влево).
+# Образец сравнения таблиц: выравнивание ячеек (основной вариант vs
+# сплошное центрирование) и ширина (компактные <=75% vs полноширинные 100%).
 table-sample: | $(BUILD)
 	FNF_TABLE_ALIGN=center $(PANDOC) -o .body.centered.typ
 	cat layout/book.typ layout/print.typ .body.centered.typ > .centered.typ
