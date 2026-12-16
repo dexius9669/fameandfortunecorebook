@@ -163,7 +163,9 @@
 
 #show table: set text(size: 9pt, hyphenate: false)
 #show table: set par(justify: false, leading: 0.36em, spacing: 0.16em)
-#show table.header: set text(weight: "bold")
+// Typst 0.15 не находит table.header как локализуемый элемент, поэтому
+// show table.header не срабатывает; шапка — это ячейки строки y = 0.
+#show table.cell.where(y: 0): set text(weight: "bold")
 #set table.hline(stroke: 0.5pt + black)
 #set table(
   inset: (x, y) => (left: 4pt, right: 4pt, top: 2.5pt, bottom: 2.5pt),

@@ -97,6 +97,83 @@ def parse_layout_geometry(book_typ: str) -> dict[str, float]:
     return geometry
 
 
+def collect_table_font_issues(doc: fitz.Document) -> dict[str, object]:
+    """Check rendered table header and body text fonts.
+
+    Each table segment is bounded by its black top/bottom border rectangles and
+    has a 0.5pt black rule under the header. Continuation pages with a repeated
+    header form their own segment and are checked as well.
+    """
+    segments = 0
+    missing_bold_header = []
+    regular_header = []
+    bold_body = []
+    for pno, page in enumerate(doc, start=1):
+        borders = []
+        header_rules = []
+        for drawing in page.get_drawings():
+            rect = drawing["rect"]
+            if rect.width <= 100:
+                continue
+            if drawing["type"] == "f" and rect.height < 2:
+                fill = drawing.get("fill") or ()
+                if fill and all(c < 0.05 for c in fill):
+                    borders.append(rect)
+            elif drawing["type"] == "s" and abs(rect.height) < 0.5:
+                width = drawing.get("width") or 0
+                color = drawing.get("color") or ()
+                if 0.45 < width < 0.55 and color and all(c < 0.05 for c in color):
+                    header_rules.append(rect)
+
+        spans = []
+        for block in page.get_text("dict")["blocks"]:
+            for line in block.get("lines", []):
+                for span in line["spans"]:
+                    if span["text"].strip():
+                        spans.append(span)
+
+        for rule in header_rules:
+            tops = [
+                r for r in borders
+                if r.x0 - 1 <= rule.x0 and r.x1 + 1 >= rule.x1 and r.y1 <= rule.y0
+            ]
+            bottoms = [
+                r for r in borders
+                if r.x0 - 1 <= rule.x0 and r.x1 + 1 >= rule.x1 and r.y0 > rule.y0
+            ]
+            if not tops or not bottoms:
+                continue
+            top = max(tops, key=lambda r: r.y1)
+            bottom = min(bottoms, key=lambda r: r.y0)
+            segments += 1
+            header_spans = [
+                s for s in spans
+                if top.y1 - 0.5 < s["origin"][1] < rule.y0 + 0.5
+                and s["bbox"][0] >= rule.x0 - 2 and s["bbox"][2] <= rule.x1 + 2
+            ]
+            body_spans = [
+                s for s in spans
+                if rule.y0 < s["origin"][1] < bottom.y0 + 0.5
+                and s["bbox"][0] >= rule.x0 - 2 and s["bbox"][2] <= rule.x1 + 2
+            ]
+            if not header_spans or not any("Bold" in s["font"] for s in header_spans):
+                missing_bold_header.append(
+                    (pno, [s["text"] for s in header_spans[:3]])
+                )
+            for span in header_spans:
+                if "NotoSerif" in span["font"] and "Bold" not in span["font"]:
+                    regular_header.append((pno, span["font"], span["text"][:40]))
+            for span in body_spans:
+                if "NotoSerif" in span["font"] and "Bold" in span["font"]:
+                    bold_body.append((pno, span["font"], span["text"][:40]))
+    return {
+        "segments": segments,
+        "missing_bold_header": missing_bold_header,
+        "regular_header": regular_header,
+        "bold_body": bold_body,
+    }
+
+
 def main() -> int:
     for p in (SOURCE, SCREEN, PRINT, COVER, BODY_TYP, SCREEN_TYP, PRINT_TYP, BOOK_TYP):
         check(p.exists(), f"exists: {p.relative_to(ROOT)}")
@@ -193,6 +270,11 @@ def main() -> int:
     )
     check("#figure(" not in body_typ, "tables are not wrapped in unbreakable figure blocks")
     check("#fnf-keep[" not in body_typ, "legacy fnf-keep grouping removed")
+    check(
+        'show table.cell.where(y: 0): set text(weight: "bold")' in print_typ
+        and 'show table.cell.where(y: 0): set text(weight: "bold")' in screen_typ,
+        "table header rows are styled bold at the cell level (effective Typst rule)",
+    )
     check("block(sticky: true" in print_typ, "headings/lead-ins use sticky keep-with-next")
     check(
         "show table.cell: set block(breakable: false)" in print_typ,
@@ -251,6 +333,32 @@ def main() -> int:
         else:
             ok(f"{name}: all pages are A4")
 
+    # Table headers must render in a bold face, table body cells in regular.
+    for name, doc in (("screen", screen), ("print", printer)):
+        table_fonts = collect_table_font_issues(doc)
+        segments = table_fonts["segments"]
+        check(
+            segments >= n_tables,
+            f"{name}: table segments checked for header typography ({segments})",
+        )
+        check(
+            not table_fonts["missing_bold_header"],
+            f"{name}: every table header segment uses a bold face "
+            f"({len(table_fonts['missing_bold_header'])} missing) "
+            f"{table_fonts['missing_bold_header'][:3]}",
+        )
+        check(
+            not table_fonts["regular_header"],
+            f"{name}: no table header cell falls back to regular Noto Serif "
+            f"({len(table_fonts['regular_header'])} bad) "
+            f"{table_fonts['regular_header'][:3]}",
+        )
+        check(
+            not table_fonts["bold_body"],
+            f"{name}: table body cells remain regular weight "
+            f"({len(table_fonts['bold_body'])} bold) "
+            f"{table_fonts['bold_body'][:3]}",
+        )
     check(screen.page_count == printer.page_count + 1, "screen has cover page, print has none")
     check(len(screen[0].get_images(full=True)) == 1, "screen page 1 is the cover image")
     check(len(printer[0].get_images(full=True)) == 0, "print page 1 is the title page")
